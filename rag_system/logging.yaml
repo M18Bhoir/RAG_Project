@@ -1,0 +1,118 @@
+# =============================================================================
+# HR Policy RAG System — Logging Configuration
+# =============================================================================
+# Loaded by config.py via logging.config.dictConfig()
+# Log level can be overridden by the LOG_LEVEL env var.
+# =============================================================================
+
+version: 1
+disable_existing_loggers: false
+
+formatters:
+  standard:
+    format: "%(asctime)s | %(levelname)-8s | %(name)-30s | %(message)s"
+    datefmt: "%Y-%m-%d %H:%M:%S"
+
+  detailed:
+    format: "%(asctime)s | %(levelname)-8s | %(name)-30s | %(filename)s:%(lineno)d | %(message)s"
+    datefmt: "%Y-%m-%d %H:%M:%S"
+
+  simple:
+    format: "%(levelname)s | %(name)s | %(message)s"
+
+handlers:
+  console:
+    class: logging.StreamHandler
+    level: DEBUG
+    formatter: standard
+    stream: ext://sys.stdout
+
+  file:
+    class: logging.handlers.RotatingFileHandler
+    level: DEBUG
+    formatter: detailed
+    filename: ./logs/rag_system.log
+    maxBytes: 10485760        # 10 MB
+    backupCount: 5
+    encoding: utf-8
+
+  error_file:
+    class: logging.handlers.RotatingFileHandler
+    level: ERROR
+    formatter: detailed
+    filename: ./logs/rag_errors.log
+    maxBytes: 5242880         # 5 MB
+    backupCount: 3
+    encoding: utf-8
+
+loggers:
+  # ── RAG pipeline services ─────────────────────────────────────────────────
+  services.rag_pipeline:
+    level: DEBUG
+    handlers: [console, file]
+    propagate: false
+
+  services.query_router:
+    level: DEBUG
+    handlers: [console, file]
+    propagate: false
+
+  services.query_enhancer:
+    level: DEBUG
+    handlers: [console, file]
+    propagate: false
+
+  services.query_classifier:
+    level: DEBUG
+    handlers: [console, file]
+    propagate: false
+
+  services.subquery_generator:
+    level: DEBUG
+    handlers: [console, file]
+    propagate: false
+
+  services.retrieval:
+    level: DEBUG
+    handlers: [console, file]
+    propagate: false
+
+  services.reranker:
+    level: DEBUG
+    handlers: [console, file]
+    propagate: false
+
+  services.answer_generator:
+    level: DEBUG
+    handlers: [console, file]
+    propagate: false
+
+  vectordb:
+    level: DEBUG
+    handlers: [console, file]
+    propagate: false
+
+  # ── Third-party noise reduction ───────────────────────────────────────────
+  chromadb:
+    level: WARNING
+    handlers: [console]
+    propagate: false
+
+  httpx:
+    level: WARNING
+    handlers: [console]
+    propagate: false
+
+  urllib3:
+    level: WARNING
+    handlers: [console]
+    propagate: false
+
+  langchain:
+    level: WARNING
+    handlers: [console]
+    propagate: false
+
+root:
+  level: INFO
+  handlers: [console, file, error_file]

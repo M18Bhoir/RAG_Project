@@ -1,0 +1,5 @@
+Classify the following HR policy query into relevant categories.
+
+Query: {query}
+
+Return ONLY JSON: {{"categories": ["CAT1"], "primary_category": "CAT1", "confidence": 0.9}}

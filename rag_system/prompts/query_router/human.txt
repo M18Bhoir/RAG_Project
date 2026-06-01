@@ -1,0 +1,5 @@
+Analyze the following user query and return the appropriate route.
+
+User Query: {query}
+
+Respond ONLY with a JSON object: {{"route": "<ROUTE>", "reason": "<reason>"}}

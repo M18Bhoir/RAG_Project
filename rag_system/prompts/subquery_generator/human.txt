@@ -1,0 +1,5 @@
+Decompose the following complex HR policy query into 2-3 focused sub-queries.
+
+Original Query: {query}
+
+Return ONLY JSON: {{"sub_queries": ["sub-query 1", "sub-query 2", "sub-query 3"]}}

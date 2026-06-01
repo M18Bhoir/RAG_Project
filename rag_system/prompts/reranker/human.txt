@@ -1,0 +1,8 @@
+Score the relevance of the following document chunk to the user query.
+
+User Query: {query}
+
+Document Chunk:
+{chunk}
+
+Return ONLY JSON: {{"score": <0-10>, "reason": "<one sentence>"}}

@@ -1,0 +1,5 @@
+Enhance the following query for better HR policy document retrieval.
+
+Original Query: {query}
+
+Return ONLY JSON: {{"enhanced_query": "<enriched query>", "keywords": ["kw1", "kw2"]}}

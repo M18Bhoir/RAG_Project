@@ -1,0 +1,92 @@
+# =============================================================================
+# HR Policy RAG System — Application Settings
+# =============================================================================
+# These are the default values. All fields can be overridden by the
+# corresponding environment variable in .env (env vars take priority).
+# =============================================================================
+
+app:
+  name: "HR Policy RAG Assistant"
+  company: "Rikalp Capital Private Limited"
+  env: "development"          # development | staging | production
+  log_level: "INFO"
+
+# ── Ollama ────────────────────────────────────────────────────────────────────
+ollama:
+  base_url: "http://localhost:11434"
+  llm_model: "phi3"
+  embedding_model: "nomic-embed-text"
+  request_timeout: 120        # seconds
+
+# ── ChromaDB ──────────────────────────────────────────────────────────────────
+chroma:
+  persist_dir: "./chroma_db"
+  collection_name: "hr_policy_docs"
+  distance_metric: "cosine"   # cosine | l2 | ip
+  anonymized_telemetry: false
+
+# ── Document Ingestion ────────────────────────────────────────────────────────
+ingestion:
+  chunk_size: 600
+  chunk_overlap: 100
+  batch_size: 10              # chunks per embedding batch (avoid OOM)
+  separators:
+    - "\n\n"
+    - "\n"
+    - ". "
+    - " "
+    - ""
+
+# ── Retrieval ─────────────────────────────────────────────────────────────────
+retrieval:
+  dense_top_k: 10             # candidates from Chroma HNSW
+  bm25_top_k: 10              # candidates from BM25Okapi
+  final_top_k: 5              # docs sent to LLM after reranking
+  ensemble_weights:
+    dense: 0.6
+    bm25: 0.4
+  rrf_k: 60                   # Reciprocal Rank Fusion constant
+
+# ── LLM ──────────────────────────────────────────────────────────────────────
+llm:
+  temperature: 0.0            # used by router / enhancer / classifier / reranker
+  answer_temperature: 0.1     # used by answer generator only
+  max_sub_queries: 3          # cap for DECOMPOSED route
+
+# ── Query Routing ─────────────────────────────────────────────────────────────
+routing:
+  valid_routes:
+    - DIRECT
+    - ENHANCED
+    - DECOMPOSED
+    - CONVERSATIONAL
+  fallback_route: DIRECT
+
+# ── HR Policy Categories ─────────────────────────────────────────────────────
+classifier:
+  categories:
+    - LEAVE_POLICY
+    - ATTENDANCE
+    - COMPENSATION
+    - CODE_OF_CONDUCT
+    - DRESS_CODE
+    - TRAVEL_POLICY
+    - TERMINATION
+    - GRIEVANCE
+    - WHISTLEBLOWER
+    - SEXUAL_HARASSMENT
+    - PROBATION
+    - RECRUITMENT
+    - WORK_FROM_HOME
+    - PERFORMANCE
+    - AWARDS
+    - GENERAL
+  default_category: GENERAL
+
+# ── Streamlit UI ──────────────────────────────────────────────────────────────
+ui:
+  page_title: "HR Policy RAG — Rikalp Capital"
+  page_icon: "📋"
+  layout: "wide"
+  chat_placeholder: "Ask about HR policies, leave, attendance, travel…"
+  max_status_lines: 5         # lines shown in the live pipeline status box
