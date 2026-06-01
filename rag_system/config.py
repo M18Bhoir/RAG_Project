@@ -97,9 +97,22 @@ LOG_LEVEL = _get("LOG_LEVEL", "app.log_level", "INFO")
 _log_config_file = _ROOT / "logging.yaml"
 if _log_config_file.exists():
     # Ensure log directory exists before dictConfig tries to open the file handler
-    (_ROOT / "logs").mkdir(exist_ok=True)
+    # Ensure log directories exist under project root and current working directory
+    _log_dir = _ROOT / "logs"
+    _log_dir.mkdir(exist_ok=True)
+    Path("logs").mkdir(exist_ok=True)
     with open(_log_config_file, "r") as f:
         _log_cfg = yaml.safe_load(f)
+    
+    # Resolve relative log filenames to absolute paths relative to project root (handling backslashes)
+    for handler in _log_cfg.get("handlers", {}).values():
+        if "filename" in handler:
+            filename = handler["filename"]
+            normalized = filename.replace("\\", "/")
+            if normalized.startswith("./logs/") or normalized.startswith("logs/"):
+                base_name = normalized.split("logs/")[-1]
+                handler["filename"] = str(_log_dir / base_name)
+
     # Apply LOG_LEVEL override from env/.env to the root logger
     _log_cfg.setdefault("root", {})["level"] = LOG_LEVEL
     logging.config.dictConfig(_log_cfg)
