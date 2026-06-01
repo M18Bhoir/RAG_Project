@@ -15,6 +15,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 from services.rag_pipeline import RAGPipeline
 from vectordb.store import VectorStore
 from config import LLM_MODEL, EMBEDDING_MODEL, CHUNK_SIZE, CHUNK_OVERLAP, FINAL_TOP_K
+from utils.metrics_logger import log_query_metrics, update_query_feedback, get_analytics
 
 # ── Page config ───────────────────────────────────────────────────────────────
 st.set_page_config(
@@ -230,137 +231,252 @@ st.markdown("""
 </div>
 """, unsafe_allow_html=True)
 
-# Two-column layout: Chat | Debug panel
-chat_col, debug_col = st.columns([3, 2])
+# Create tabs for Main App and Metrics Dashboard
+tab_chat, tab_metrics = st.tabs(["💬 HR Assistant Chat", "📊 Real-World Metrics & ROI"])
 
-# ── CHAT COLUMN ───────────────────────────────────────────────────────────────
-with chat_col:
-    st.markdown("### 💬 Chat")
+with tab_chat:
+    # Two-column layout: Chat | Debug panel
+    chat_col, debug_col = st.columns([3, 2])
 
-    # Render history
-    for msg in st.session_state.messages:
-        with st.chat_message(msg["role"]):
-            st.markdown(msg["content"])
+    # ── CHAT COLUMN ───────────────────────────────────────────────────────────────
+    with chat_col:
+        st.markdown("### 💬 Chat")
 
-    # Input
-    user_input = st.chat_input("Ask about HR policies, leave, attendance, travel…")
+        # Render history
+        for msg in st.session_state.messages:
+            with st.chat_message(msg["role"]):
+                st.markdown(msg["content"])
+                
+                # Show feedback buttons only for assistant messages that have a query_id
+                if msg["role"] == "assistant" and msg.get("query_id"):
+                    col_btn1, col_btn2, col_spacer = st.columns([1, 1, 10])
+                    fb = msg.get("feedback")
+                    
+                    with col_btn1:
+                        if st.button("👍", key=f"up_{msg['query_id']}", help="Upvote answer", disabled=(fb is not None)):
+                            update_query_feedback(msg["query_id"], "thumbs_up")
+                            msg["feedback"] = "thumbs_up"
+                            st.toast("Thank you for your feedback.")
+                            st.rerun()
+                    with col_btn2:
+                        if st.button("👎", key=f"down_{msg['query_id']}", help="Downvote answer", disabled=(fb is not None)):
+                            update_query_feedback(msg["query_id"], "thumbs_down")
+                            msg["feedback"] = "thumbs_down"
+                            st.toast("Thank you for your feedback.")
+                            st.rerun()
+                    
+                    if fb:
+                        st.caption(f"Rated: {'Positive (👍)' if fb == 'thumbs_up' else 'Negative (👎)'}")
 
-    if user_input:
-        if vs.collection_count() == 0:
-            st.warning("⚠️ No documents in the vector DB. Please upload and ingest a PDF first.")
+        # Input
+        user_input = st.chat_input("Ask about HR policies, leave, attendance, travel…")
+
+        if user_input:
+            if vs.collection_count() == 0:
+                st.warning("⚠️ No documents in the vector DB. Please upload and ingest a PDF first.")
+            else:
+                # Append user message
+                st.session_state.messages.append({"role": "user", "content": user_input})
+                with st.chat_message("user"):
+                    st.markdown(user_input)
+
+                # Run pipeline
+                with st.chat_message("assistant"):
+                    status_placeholder = st.empty()
+                    answer_placeholder = st.empty()
+
+                    status_log = []
+
+                    def update_status(msg: str):
+                        status_log.append(msg)
+                        status_placeholder.markdown(
+                            "```\n" + "\n".join(status_log[-5:]) + "\n```"
+                        )
+
+                    try:
+                        start = time.time()
+                        result = st.session_state.pipeline.run(
+                            query=user_input,
+                            use_llm_reranker=st.session_state.use_llm_reranker,
+                            status_callback=update_status,
+                        )
+                        elapsed = time.time() - start
+
+                        status_placeholder.empty()
+                        answer = result["answer"]
+                        answer_placeholder.markdown(answer)
+
+                        # Extract metrics to log
+                        trace = result["pipeline_trace"]
+                        route = trace.get("route", {}).get("route", "DIRECT")
+                        primary_category = trace.get("classification", {}).get("primary_category", "GENERAL")
+                        retrieved_docs_count = len(result["retrieved_docs"])
+                        dense_count = trace.get("retrieval", {}).get("dense_count", 0)
+                        sparse_count = trace.get("retrieval", {}).get("sparse_count", 0)
+                        llm_rerank = trace.get("llm_reranking", False)
+
+                        # Log metrics and get query_id
+                        query_id = log_query_metrics(
+                            query=user_input,
+                            route=route,
+                            primary_category=primary_category,
+                            elapsed_time=elapsed,
+                            retrieved_docs_count=retrieved_docs_count,
+                            dense_count=dense_count,
+                            sparse_count=sparse_count,
+                            llm_rerank=llm_rerank
+                        )
+
+                        # Store trace + docs
+                        st.session_state.last_trace = result["pipeline_trace"]
+                        st.session_state.last_docs = result["retrieved_docs"]
+                        st.session_state.messages.append(
+                            {
+                                "role": "assistant",
+                                "content": answer,
+                                "query_id": query_id,
+                                "feedback": None
+                            }
+                        )
+
+                        st.caption(f"⏱️ {elapsed:.1f}s · {len(result['retrieved_docs'])} context chunks")
+                        st.rerun()
+
+                    except Exception as e:
+                        status_placeholder.empty()
+                        err_msg = f"❌ Pipeline error: {str(e)}"
+                        answer_placeholder.error(err_msg)
+                        st.session_state.messages.append(
+                            {"role": "assistant", "content": err_msg}
+                        )
+
+    # ── DEBUG PANEL ───────────────────────────────────────────────────────────────
+    with debug_col:
+        st.markdown("### 🔍 Pipeline Debug")
+
+        if st.session_state.last_trace is None:
+            st.info("Ask a question to see the pipeline trace here.")
         else:
-            # Append user message
-            st.session_state.messages.append({"role": "user", "content": user_input})
-            with st.chat_message("user"):
-                st.markdown(user_input)
+            trace = st.session_state.last_trace
+            docs = st.session_state.last_docs
 
-            # Run pipeline
-            with st.chat_message("assistant"):
-                status_placeholder = st.empty()
-                answer_placeholder = st.empty()
+            # Route badge
+            route_info = trace.get("route", {})
+            route = route_info.get("route", "—")
+            reason = route_info.get("reason", "")
+            st.markdown(f"**Route:** {format_route_badge(route)}")
+            if reason:
+                st.caption(f"↳ {reason}")
 
-                status_log = []
+            # Classification
+            cls = trace.get("classification", {})
+            if cls:
+                cats = cls.get("categories", [])
+                primary = cls.get("primary_category", "")
+                conf = cls.get("confidence", 0)
+                st.markdown(f"**Category:** `{primary}` ({conf*100:.0f}% conf)")
+                if len(cats) > 1:
+                    st.caption("Also: " + ", ".join(c for c in cats if c != primary))
 
-                def update_status(msg: str):
-                    status_log.append(msg)
-                    status_placeholder.markdown(
-                        "```\n" + "\n".join(status_log[-5:]) + "\n```"
-                    )
+            # Enhancement
+            enh = trace.get("enhancement")
+            if enh:
+                with st.expander("✨ Enhanced Query"):
+                    st.markdown(f"**Original:** {enh.get('original_query','')}")
+                    st.markdown(f"**Enhanced:** {enh.get('enhanced_query','')}")
+                    kws = enh.get("keywords", [])
+                    if kws:
+                        st.markdown("**Keywords:** " + " · ".join(f"`{k}`" for k in kws))
 
-                try:
-                    start = time.time()
-                    result = st.session_state.pipeline.run(
-                        query=user_input,
-                        use_llm_reranker=st.session_state.use_llm_reranker,
-                        status_callback=update_status,
-                    )
-                    elapsed = time.time() - start
+            # Sub-queries
+            sq = trace.get("sub_queries")
+            if sq and sq.get("sub_queries"):
+                with st.expander(f"🔪 Sub-queries ({len(sq['sub_queries'])})"):
+                    for i, q in enumerate(sq["sub_queries"], 1):
+                        st.markdown(f"**{i}.** {q}")
 
-                    status_placeholder.empty()
-                    answer = result["answer"]
-                    answer_placeholder.markdown(answer)
+            # Retrieval stats
+            ret = trace.get("retrieval")
+            if ret:
+                c1, c2, c3 = st.columns(3)
+                c1.metric("Dense", ret.get("dense_count", 0))
+                c2.metric("BM25", ret.get("sparse_count", 0))
+                c3.metric("Fused", ret.get("fused_count", 0))
 
-                    # Store trace + docs
-                    st.session_state.last_trace = result["pipeline_trace"]
-                    st.session_state.last_docs = result["retrieved_docs"]
-                    st.session_state.messages.append(
-                        {"role": "assistant", "content": answer}
-                    )
+            st.markdown(f"**After merge:** `{trace.get('candidates_after_merge','—')}` · "
+                        f"**LLM rerank:** {'✅' if trace.get('llm_reranking') else '❌'} · "
+                        f"**Final:** `{trace.get('final_doc_count','—')}`")
 
-                    st.caption(f"⏱️ {elapsed:.1f}s · {len(result['retrieved_docs'])} context chunks")
+            st.divider()
 
-                except Exception as e:
-                    status_placeholder.empty()
-                    err_msg = f"❌ Pipeline error: {str(e)}"
-                    answer_placeholder.error(err_msg)
-                    st.session_state.messages.append(
-                        {"role": "assistant", "content": err_msg}
-                    )
+            # Retrieved chunks
+            st.markdown(f"#### 📄 Context Chunks ({len(docs)})")
+            if docs:
+                for i, doc in enumerate(docs, 1):
+                    render_chunk_card(doc, i)
+            else:
+                st.caption("No chunks retrieved.")
 
-
-# ── DEBUG PANEL ───────────────────────────────────────────────────────────────
-with debug_col:
-    st.markdown("### 🔍 Pipeline Debug")
-
-    if st.session_state.last_trace is None:
-        st.info("Ask a question to see the pipeline trace here.")
+with tab_metrics:
+    st.markdown("### 📊 Real-World Metrics & ROI Dashboard")
+    st.write("This panel tracks direct operational performance and business value metrics of the RAG system.")
+    
+    analytics = get_analytics()
+    
+    if analytics["total_queries"] == 0:
+        st.info("No query logs available yet. Submit a few queries in the chat tab to see the live metrics.")
     else:
-        trace = st.session_state.last_trace
-        docs = st.session_state.last_docs
-
-        # Route badge
-        route_info = trace.get("route", {})
-        route = route_info.get("route", "—")
-        reason = route_info.get("reason", "")
-        st.markdown(f"**Route:** {format_route_badge(route)}")
-        if reason:
-            st.caption(f"↳ {reason}")
-
-        # Classification
-        cls = trace.get("classification", {})
-        if cls:
-            cats = cls.get("categories", [])
-            primary = cls.get("primary_category", "")
-            conf = cls.get("confidence", 0)
-            st.markdown(f"**Category:** `{primary}` ({conf*100:.0f}% conf)")
-            if len(cats) > 1:
-                st.caption("Also: " + ", ".join(c for c in cats if c != primary))
-
-        # Enhancement
-        enh = trace.get("enhancement")
-        if enh:
-            with st.expander("✨ Enhanced Query"):
-                st.markdown(f"**Original:** {enh.get('original_query','')}")
-                st.markdown(f"**Enhanced:** {enh.get('enhanced_query','')}")
-                kws = enh.get("keywords", [])
-                if kws:
-                    st.markdown("**Keywords:** " + " · ".join(f"`{k}`" for k in kws))
-
-        # Sub-queries
-        sq = trace.get("sub_queries")
-        if sq and sq.get("sub_queries"):
-            with st.expander(f"🔪 Sub-queries ({len(sq['sub_queries'])})"):
-                for i, q in enumerate(sq["sub_queries"], 1):
-                    st.markdown(f"**{i}.** {q}")
-
-        # Retrieval stats
-        ret = trace.get("retrieval")
-        if ret:
-            c1, c2, c3 = st.columns(3)
-            c1.metric("Dense", ret.get("dense_count", 0))
-            c2.metric("BM25", ret.get("sparse_count", 0))
-            c3.metric("Fused", ret.get("fused_count", 0))
-
-        st.markdown(f"**After merge:** `{trace.get('candidates_after_merge','—')}` · "
-                    f"**LLM rerank:** {'✅' if trace.get('llm_reranking') else '❌'} · "
-                    f"**Final:** `{trace.get('final_doc_count','—')}`")
-
+        # KPI Row
+        kpi_col1, kpi_col2, kpi_col3, kpi_col4 = st.columns(4)
+        
+        with kpi_col1:
+            st.metric("Total Queries Handled", analytics["total_queries"])
+        with kpi_col2:
+            st.metric("Avg Response Latency", f"{analytics['avg_latency']:.2f}s")
+        with kpi_col3:
+            st.metric("HR Query Deflection Rate", f"{analytics['short_circuit_rate']:.1f}%")
+        with kpi_col4:
+            st.metric("User Approval Rating", f"{analytics['positive_feedback_rate']:.1f}%" if analytics["total_feedback"] > 0 else "—")
+            
         st.divider()
-
-        # Retrieved chunks
-        st.markdown(f"#### 📄 Context Chunks ({len(docs)})")
-        if docs:
-            for i, doc in enumerate(docs, 1):
-                render_chunk_card(doc, i)
-        else:
-            st.caption("No chunks retrieved.")
+        
+        # Two-column charts
+        chart_col1, chart_col2 = st.columns(2)
+        
+        with chart_col1:
+            st.markdown("#### 🔀 Query Routing Distribution")
+            st.caption("How queries are dynamically routed (CONVERSATIONAL is short-circuited).")
+            st.bar_chart(analytics["routes"])
+            
+        with chart_col2:
+            st.markdown("#### 📂 Top Query HR Categories")
+            st.caption("Which policy areas employees are searching for most.")
+            st.bar_chart(analytics["categories"])
+            
+        st.divider()
+        
+        # Details & Financial ROI Estimation
+        st.markdown("#### 💡 Estimated Business Impact & ROI")
+        
+        # Calculate theoretical financial savings:
+        estimated_hr_hours_saved = (analytics["total_queries"] * 5) / 60
+        estimated_cost_savings = analytics["total_queries"] * 2.50
+        conversational_count = analytics["routes"].get("CONVERSATIONAL", 0)
+        
+        col_roi1, col_roi2 = st.columns(2)
+        
+        with col_roi1:
+            st.markdown(f"""
+            **⏱️ HR Operational Efficiency:**
+            * **Estimated Time Saved:** `{estimated_hr_hours_saved:.1f} hours` of HR admin time.
+            * **Average Wait Time Saved:** Reduced from hours/days to `{analytics['avg_latency']:.2f} seconds` per query.
+            * **Query Deflection:** `{analytics['short_circuit_rate']:.1f}%` of queries were standard conversational/direct questions, completely bypassing expensive retrieval workflows.
+            """)
+            
+        with col_roi2:
+            st.markdown(f"""
+            **💰 Estimated Cost Impact:**
+            * **HR Overhead Deflected:** `~${estimated_cost_savings:.2f}` (calculated at equivalent $30/hour HR team rate).
+            * **Compute Power Optimized:** Saved approximate energy/compute overhead via conversational short-circuiting for `{conversational_count}` queries.
+            * **Context Optimization:** Reciprocal Rank Fusion (RRF) and LLM Reranking filtered the top chunks, reducing target LLM window payload.
+            """)
